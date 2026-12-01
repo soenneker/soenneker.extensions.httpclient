@@ -18,9 +18,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Utils.HttpClientCache" Version="11.0.2171" />
+        <PackageReference Include="Soenneker.Utils.HttpClientCache" Version="11.0.2172" />
         <PackageReference Include="Soenneker.Utils.Test" Version="11.0.349" />
-        <PackageReference Include="Soenneker.Tests.HostedUnit" Version="11.0.402" />
+        <PackageReference Include="Soenneker.Tests.HostedUnit" Version="11.0.403" />
         <PackageReference Include="TUnit" Version="1.90.1" />
     </ItemGroup>
 
