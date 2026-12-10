@@ -46,9 +46,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Extensions.HttpRequestMessage" Version="11.0.1483" />
-        <PackageReference Include="Soenneker.Extensions.HttpResponseMessage" Version="11.0.2723" />
-        <PackageReference Include="Soenneker.Extensions.Object" Version="11.0.4490" />
+        <PackageReference Include="Soenneker.Extensions.HttpRequestMessage" Version="11.0.1484" />
+        <PackageReference Include="Soenneker.Extensions.HttpResponseMessage" Version="11.0.2724" />
+        <PackageReference Include="Soenneker.Extensions.Object" Version="11.0.4491" />
     </ItemGroup>
     <ItemGroup>
     </ItemGroup>
