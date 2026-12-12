@@ -53,7 +53,7 @@ public static partial class HttpClientExtension
         using System.Net.Http.HttpResponseMessage response = await client.SendAsync(request, cancellationToken).NoSync();
 
         if (!response.IsSuccessStatusCode)
-            logger?.LogError("HTTP request ({uri}) returned a non-successful status code ({statusCode})", request.RequestUri, response.StatusCode);
+            LogUnsuccessful(logger, request.RequestUri, response.StatusCode);
 
         return await response.ToStringStrict(cancellationToken).NoSync();
     }

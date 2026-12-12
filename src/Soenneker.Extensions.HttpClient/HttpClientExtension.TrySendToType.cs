@@ -80,7 +80,7 @@ public static partial class HttpClientExtension
 
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogError("HTTP request ({uri}) returned a non-successful status code ({statusCode})", request.RequestUri, response.StatusCode);
+                LogUnsuccessful(logger, request.RequestUri, response.StatusCode);
                 return default;
             }
 
