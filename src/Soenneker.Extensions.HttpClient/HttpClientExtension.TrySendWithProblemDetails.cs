@@ -56,7 +56,7 @@ public static partial class HttpClientExtension
     /// </summary>
     /// <typeparam name="TSuccessResponse">The success payload type.</typeparam>
     /// <param name="client">The HTTP client used to send the request.</param>
-    /// <param name="requestMessage">The prepared HTTP request message; ownership follows <see cref="System.Net.Http.HttpClient.SendAsync(System.Net.Http.HttpRequestMessage, System.Threading.CancellationToken)"/>.</param>
+    /// <param name="requestMessage">The prepared HTTP request message; ownership follows <see cref="HttpClient.SendAsync(HttpRequestMessage, CancellationToken)"/>.</param>
     /// <param name="logger">An optional logger for request and conversion failures.</param>
     /// <param name="cancellationToken">Signals that the asynchronous operation should stop.</param>
     /// <returns>A tuple containing either the success value or problem details.</returns>
