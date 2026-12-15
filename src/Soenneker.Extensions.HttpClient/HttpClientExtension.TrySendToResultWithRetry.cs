@@ -31,7 +31,7 @@ public static partial class HttpClientExtension
     /// <returns>Sends an HTTP GET request to the specified URI with retry logic, using exponential backoff and optional jitter for delays between retries. Returns an OperationResult containing either the success response or problem details, or null if all retries are exhausted.</returns>
     [RequiresUnreferencedCode("JSON serialization uses reflection and may require types removed by trimming.")]
     [RequiresDynamicCode("JSON serialization may require runtime code generation.")]
-    public static async ValueTask<OperationResult<TResponse>> TrySendToResultWithRetry<TResponse>(this System.Net.Http.HttpClient client, string uri, int numberOfRetries = 2,
+    public static async ValueTask<OperationResult<TResponse>?> TrySendToResultWithRetry<TResponse>(this System.Net.Http.HttpClient client, string uri, int numberOfRetries = 2,
         ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true, CancellationToken cancellationToken = default)
     {
         using var request = new System.Net.Http.HttpRequestMessage(HttpMethod.Get, uri);
@@ -55,7 +55,7 @@ public static partial class HttpClientExtension
     /// <returns>Sends an HTTP request with the specified method, URI, and request body, incorporating retry logic with exponential backoff and optional jitter for delays between retries. Returns an OperationResult containing either the success response or problem details, or null if all retries are exhausted.</returns>
     [RequiresUnreferencedCode("JSON serialization uses reflection and may require types removed by trimming.")]
     [RequiresDynamicCode("JSON serialization may require runtime code generation.")]
-    public static async ValueTask<OperationResult<TResponse>> TrySendToResultWithRetry<TResponse>(this System.Net.Http.HttpClient client, HttpMethod httpMethod, string uri, object? request = null, int numberOfRetries = 2,
+    public static async ValueTask<OperationResult<TResponse>?> TrySendToResultWithRetry<TResponse>(this System.Net.Http.HttpClient client, HttpMethod httpMethod, string uri, object? request = null, int numberOfRetries = 2,
         ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true, CancellationToken cancellationToken = default)
     {
         using var requestMessage = new System.Net.Http.HttpRequestMessage(httpMethod, uri);
@@ -86,7 +86,7 @@ public static partial class HttpClientExtension
     /// </remarks>
     [RequiresUnreferencedCode("JSON serialization uses reflection and may require types removed by trimming.")]
     [RequiresDynamicCode("JSON serialization may require runtime code generation.")]
-    public static async ValueTask<OperationResult<TResponse>> TrySendToResultWithRetry<TResponse>(this System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request,
+    public static async ValueTask<OperationResult<TResponse>?> TrySendToResultWithRetry<TResponse>(this System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request,
         int numberOfRetries = 2, ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true, CancellationToken cancellationToken = default)
     {
         try
