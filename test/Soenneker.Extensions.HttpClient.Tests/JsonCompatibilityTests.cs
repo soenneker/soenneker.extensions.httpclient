@@ -41,13 +41,72 @@ public class JsonCompatibilityTests
         error!.DisplayName.Should().Be("response");
     }
 
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async System.Threading.Tasks.ValueTask Generated_metadata_controls_both_directions(bool trySend, bool retry, CancellationToken cancellationToken)
+    {
+        using var handler = new JsonResponseHandler(HttpStatusCode.OK, """{"display_name":"response"}""");
+        using var client = new System.Net.Http.HttpClient(handler);
+        var request = new Payload { DisplayName = "request" };
+        var info = HttpTestJsonContext.Default.Payload;
+        const string uri = "https://example.test/payload";
+
+        Payload? response = (trySend, retry) switch
+        {
+            (true, true) => await client.TrySendToTypeWithRetry(HttpMethod.Post, uri, request, info, info, cancellationToken: cancellationToken),
+            (false, true) => await client.SendToTypeWithRetry(HttpMethod.Post, uri, request, info, info, cancellationToken: cancellationToken),
+            (true, false) => await client.TrySendToType(HttpMethod.Post, uri, request, info, info, cancellationToken: cancellationToken),
+            _ => await client.SendToType(HttpMethod.Post, uri, request, info, info, cancellationToken: cancellationToken)
+        };
+
+        response?.DisplayName.Should().Be("response");
+        handler.RequestBody.Should().Be("""{"display_name":"request"}""");
+        handler.ContentType.Should().Be("application/json");
+    }
+
+    [Test]
+    public async System.Threading.Tasks.ValueTask Generated_metadata_retries_a_failed_request_and_preserves_the_original(CancellationToken cancellationToken)
+    {
+        using var handler = new JsonResponseHandler(HttpStatusCode.OK, """{"display_name":"response"}""", failFirst: true);
+        using var client = new System.Net.Http.HttpClient(handler);
+        using var request = new System.Net.Http.HttpRequestMessage(HttpMethod.Post, "https://example.test/payload")
+        {
+            Content = new StringContent("original")
+        };
+
+        var response = await client.SendToTypeWithRetry(HttpTestJsonContext.Default.Payload, request, 1,
+            baseDelay: System.TimeSpan.Zero, cancellationToken: cancellationToken);
+
+        handler.Attempts.Should().Be(2);
+        response.DisplayName.Should().Be("response");
+        handler.RequestBody.Should().Be("original");
+        (await request.Content.ReadAsStringAsync(cancellationToken)).Should().Be("original");
+    }
+
+    [Test]
+    public async System.Threading.Tasks.ValueTask Generated_metadata_preserves_try_and_strict_failure_behavior(CancellationToken cancellationToken)
+    {
+        using var client = new System.Net.Http.HttpClient(new JsonResponseHandler(HttpStatusCode.BadRequest));
+        var info = HttpTestJsonContext.Default.Payload;
+        const string uri = "https://example.test/payload";
+
+        (await client.TrySendToType(info, uri, cancellationToken: cancellationToken)).Should().BeNull();
+        (await client.TrySendToTypeWithRetry(info, uri, 0, cancellationToken: cancellationToken)).Should().BeNull();
+        await Assert.That(async () => await client.SendToType(info, uri, cancellationToken: cancellationToken))
+            .Throws<System.Net.Http.HttpRequestException>();
+    }
+
     public sealed class Payload
     {
         public string? DisplayName { get; set; }
     }
 
-    private sealed class JsonResponseHandler(HttpStatusCode statusCode) : HttpMessageHandler
+    private sealed class JsonResponseHandler(HttpStatusCode statusCode, string json = """{"displayName":"response"}""", bool failFirst = false) : HttpMessageHandler
     {
+        public int Attempts { get; private set; }
         public string? RequestBody { get; private set; }
         public string? ContentType { get; private set; }
 
@@ -60,9 +119,10 @@ public class JsonCompatibilityTests
                 ContentType = request.Content.Headers.ContentType?.MediaType;
             }
 
-            return new System.Net.Http.HttpResponseMessage(statusCode)
+            Attempts++;
+            return new System.Net.Http.HttpResponseMessage(failFirst && Attempts == 1 ? HttpStatusCode.ServiceUnavailable : statusCode)
             {
-                Content = new StringContent("{\"displayName\":\"response\"}", Encoding.UTF8, "application/json")
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
             };
         }
     }

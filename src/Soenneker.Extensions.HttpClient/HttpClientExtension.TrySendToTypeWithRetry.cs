@@ -1,7 +1,8 @@
-using System.Diagnostics.CodeAnalysis;
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -82,12 +83,78 @@ public static partial class HttpClientExtension
     /// </remarks>
     [RequiresUnreferencedCode("JSON serialization uses reflection and may require types removed by trimming.")]
     [RequiresDynamicCode("JSON serialization may require runtime code generation.")]
-    public static async ValueTask<TResponse?> TrySendToTypeWithRetry<TResponse>(this System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request,
+    public static ValueTask<TResponse?> TrySendToTypeWithRetry<TResponse>(this System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request,
         int numberOfRetries = 2, ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true, CancellationToken cancellationToken = default)
+    {
+        return TrySendToTypeWithRetryCore<TResponse>(client, request, null, GetJsonTypeInfo<TResponse>, numberOfRetries, logger, baseDelay, log, cancellationToken);
+    }
+
+    /// <summary>
+    /// Attempts to send a GET request with retries using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static ValueTask<TResponse?> TrySendToTypeWithRetry<TResponse>(this System.Net.Http.HttpClient client,
+        JsonTypeInfo<TResponse> responseTypeInfo, string uri,
+        int numberOfRetries = 2, ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true,
+        CancellationToken cancellationToken = default)
+    {
+        return client.TrySendToTypeWithRetry(responseTypeInfo, HttpMethod.Get, uri, numberOfRetries, logger, baseDelay, log, cancellationToken);
+    }
+
+    /// <summary>
+    /// Attempts to send a bodyless request with retries using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static async ValueTask<TResponse?> TrySendToTypeWithRetry<TResponse>(this System.Net.Http.HttpClient client,
+        JsonTypeInfo<TResponse> responseTypeInfo, HttpMethod httpMethod, string uri,
+        int numberOfRetries = 2, ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true,
+        CancellationToken cancellationToken = default)
+    {
+        using var requestMessage = new System.Net.Http.HttpRequestMessage(httpMethod, uri);
+
+        return await client.TrySendToTypeWithRetry(responseTypeInfo, requestMessage, numberOfRetries, logger, baseDelay, log, cancellationToken).NoSync();
+    }
+
+    /// <summary>
+    /// Attempts to send a JSON request with retries using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static async ValueTask<TResponse?> TrySendToTypeWithRetry<TRequest, TResponse>(this System.Net.Http.HttpClient client,
+        HttpMethod httpMethod, string uri, TRequest request,
+        JsonTypeInfo<TRequest> requestTypeInfo, JsonTypeInfo<TResponse> responseTypeInfo,
+        int numberOfRetries = 2, ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(requestTypeInfo);
+        ArgumentNullException.ThrowIfNull(responseTypeInfo);
+        using var requestMessage = new System.Net.Http.HttpRequestMessage(httpMethod, uri);
+        if (request is not null)
+        {
+            requestMessage.Content = request.TryToHttpContent(requestTypeInfo, logger);
+            if (requestMessage.Content is null)
+                return default;
+        }
+
+        return await client.TrySendToTypeWithRetry(responseTypeInfo, requestMessage, numberOfRetries, logger, baseDelay, log, cancellationToken).NoSync();
+    }
+
+    /// <summary>
+    /// Attempts to send a caller-owned request with retries using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static ValueTask<TResponse?> TrySendToTypeWithRetry<TResponse>(this System.Net.Http.HttpClient client,
+        JsonTypeInfo<TResponse> responseTypeInfo, System.Net.Http.HttpRequestMessage request,
+        int numberOfRetries = 2, ILogger? logger = null, TimeSpan? baseDelay = null, bool log = true,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(responseTypeInfo);
+        return TrySendToTypeWithRetryCore(client, request, responseTypeInfo, null, numberOfRetries, logger, baseDelay, log, cancellationToken);
+    }
+
+    private static async ValueTask<TResponse?> TrySendToTypeWithRetryCore<TResponse>(System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request,
+        JsonTypeInfo<TResponse>? responseTypeInfo, Func<JsonTypeInfo<TResponse>>? legacyTypeInfo,
+        int numberOfRetries, ILogger? logger, TimeSpan? baseDelay, bool log,
+        CancellationToken cancellationToken)
     {
         try
         {
-            return await client.SendToTypeWithRetry<TResponse>(request, numberOfRetries, logger, baseDelay, log, cancellationToken).NoSync();
+            return await SendToTypeWithRetryCore(client, request, responseTypeInfo, legacyTypeInfo, numberOfRetries, logger, baseDelay, log, cancellationToken).NoSync();
         }
         catch (Exception ex)
         {

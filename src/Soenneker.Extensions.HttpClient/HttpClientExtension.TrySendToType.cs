@@ -1,7 +1,8 @@
-using System.Diagnostics.CodeAnalysis;
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -69,8 +70,69 @@ public static partial class HttpClientExtension
     /// <returns>The deserialized value, or null when it cannot be obtained.</returns>
     [RequiresUnreferencedCode("JSON serialization uses reflection and may require types removed by trimming.")]
     [RequiresDynamicCode("JSON serialization may require runtime code generation.")]
-    public static async ValueTask<TResponse?> TrySendToType<TResponse>(this System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request, ILogger? logger,
+    public static ValueTask<TResponse?> TrySendToType<TResponse>(this System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request, ILogger? logger,
         CancellationToken cancellationToken = default)
+    {
+        return TrySendToTypeCore<TResponse>(client, request, null, GetJsonTypeInfo<TResponse>, logger, cancellationToken);
+    }
+
+    /// <summary>
+    /// Attempts to send a GET request using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static ValueTask<TResponse?> TrySendToType<TResponse>(this System.Net.Http.HttpClient client,
+        JsonTypeInfo<TResponse> responseTypeInfo, string uri,
+        ILogger? logger = null, CancellationToken cancellationToken = default)
+    {
+        return client.TrySendToType(responseTypeInfo, HttpMethod.Get, uri, logger, cancellationToken);
+    }
+
+    /// <summary>
+    /// Attempts to send a request without a body using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static async ValueTask<TResponse?> TrySendToType<TResponse>(this System.Net.Http.HttpClient client,
+        JsonTypeInfo<TResponse> responseTypeInfo, HttpMethod httpMethod, string uri,
+        ILogger? logger = null, CancellationToken cancellationToken = default)
+    {
+        using var requestMessage = new System.Net.Http.HttpRequestMessage(httpMethod, uri);
+
+        return await client.TrySendToType(responseTypeInfo, requestMessage, logger, cancellationToken).NoSync();
+    }
+
+    /// <summary>
+    /// Attempts to send a JSON request using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static async ValueTask<TResponse?> TrySendToType<TRequest, TResponse>(this System.Net.Http.HttpClient client,
+        HttpMethod httpMethod, string uri, TRequest request,
+        JsonTypeInfo<TRequest> requestTypeInfo, JsonTypeInfo<TResponse> responseTypeInfo,
+        ILogger? logger = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(requestTypeInfo);
+        ArgumentNullException.ThrowIfNull(responseTypeInfo);
+        using var requestMessage = new System.Net.Http.HttpRequestMessage(httpMethod, uri);
+        if (request is not null)
+        {
+            requestMessage.Content = request.TryToHttpContent(requestTypeInfo, logger);
+            if (requestMessage.Content is null)
+                return default;
+        }
+
+        return await client.TrySendToType(responseTypeInfo, requestMessage, logger, cancellationToken).NoSync();
+    }
+
+    /// <summary>
+    /// Attempts to send a caller-owned request using the supplied JSON metadata. Returns the default value on failure.
+    /// </summary>
+    public static ValueTask<TResponse?> TrySendToType<TResponse>(this System.Net.Http.HttpClient client,
+        JsonTypeInfo<TResponse> responseTypeInfo, System.Net.Http.HttpRequestMessage request,
+        ILogger? logger = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(responseTypeInfo);
+        return TrySendToTypeCore(client, request, responseTypeInfo, null, logger, cancellationToken);
+    }
+
+    private static async ValueTask<TResponse?> TrySendToTypeCore<TResponse>(System.Net.Http.HttpClient client, System.Net.Http.HttpRequestMessage request,
+        JsonTypeInfo<TResponse>? responseTypeInfo, Func<JsonTypeInfo<TResponse>>? legacyTypeInfo,
+        ILogger? logger, CancellationToken cancellationToken)
     {
         string? responseContent = null;
 
@@ -84,7 +146,7 @@ public static partial class HttpClientExtension
                 return default;
             }
 
-            return await response.ToStrict<TResponse>(GetJsonTypeInfo<TResponse>(), cancellationToken: cancellationToken).NoSync();
+            return await response.ToStrict<TResponse>(responseTypeInfo ?? legacyTypeInfo!(), cancellationToken: cancellationToken).NoSync();
         }
         catch (OperationCanceledException)
         {
