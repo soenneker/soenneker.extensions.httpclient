@@ -95,6 +95,9 @@ public static partial class HttpClientExtension
 
         for (var retryAttempt = 0;;)
         {
+            Exception? failure = null;
+            System.Net.HttpStatusCode statusCode = default;
+
             try
             {
                 using System.Net.Http.HttpRequestMessage clonedRequest = await request.Clone(memoryStreamUtil, cancellationToken: cancellationToken).NoSync();
@@ -103,23 +106,31 @@ public static partial class HttpClientExtension
                 if (response.IsSuccessStatusCode)
                     return response;
 
-                System.Net.HttpStatusCode statusCode = response.StatusCode;
+                statusCode = response.StatusCode;
                 response.Dispose();
-                throw new InvalidOperationException($"HTTP request failed with status code: {statusCode}");
+                if (retryAttempt >= numberOfRetries)
+                    throw new InvalidOperationException($"HTTP request failed with status code: {statusCode}");
             }
             catch (Exception exception) when ((exception is HttpRequestException or InvalidOperationException) && retryAttempt < numberOfRetries)
             {
-                retryAttempt++;
-                TimeSpan delay = initialDelay * Math.Pow(2, retryAttempt - 1) + TimeSpan.FromMilliseconds(RandomUtil.Next(0, 1000));
-
-                if (log)
-                {
-                    logger?.LogWarning("HTTP Attempt {retryAttempt}: Retrying after {timespan} seconds due to error: {message}", retryAttempt,
-                        delay.TotalSeconds, exception.Message);
-                }
-
-                await System.Threading.Tasks.Task.Delay(delay, cancellationToken).NoSync();
+                failure = exception;
             }
+
+            TimeSpan delay = GetRetryDelay(initialDelay, ++retryAttempt);
+            if (log && logger?.IsEnabled(LogLevel.Warning) == true)
+                LogRetry(logger, retryAttempt, delay, failure, statusCode);
+
+            await System.Threading.Tasks.Task.Delay(delay, cancellationToken).NoSync();
         }
+    }
+
+    private static TimeSpan GetRetryDelay(TimeSpan initialDelay, int attempt) =>
+        initialDelay * Math.Pow(2, attempt - 1) + TimeSpan.FromMilliseconds(RandomUtil.Next(0, 1000));
+
+    private static void LogRetry(ILogger logger, int attempt, TimeSpan delay, Exception? failure, System.Net.HttpStatusCode statusCode)
+    {
+        string message = failure?.Message ?? $"HTTP request failed with status code: {statusCode}";
+        logger.LogWarning("HTTP Attempt {retryAttempt}: Retrying after {timespan} seconds due to error: {message}", attempt,
+            delay.TotalSeconds, message);
     }
 }

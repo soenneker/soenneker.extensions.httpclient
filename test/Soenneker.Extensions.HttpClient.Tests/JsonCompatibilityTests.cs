@@ -77,10 +77,14 @@ public class JsonCompatibilityTests
             Content = new StringContent("original")
         };
 
+        request.Headers.Add("X-Test", new[] { "one", "two" });
+        request.Content.Headers.Add("X-Body", new[] { "first", "second" });
         var response = await client.SendToTypeWithRetry(HttpTestJsonContext.Default.Payload, request, 1,
             baseDelay: System.TimeSpan.Zero, cancellationToken: cancellationToken);
 
         handler.Attempts.Should().Be(2);
+        handler.RequestHeaders.Should().Be("one,two");
+        handler.BodyHeaders.Should().Be("first,second");
         response.DisplayName.Should().Be("response");
         handler.RequestBody.Should().Be("original");
         (await request.Content.ReadAsStringAsync(cancellationToken)).Should().Be("original");
@@ -99,6 +103,64 @@ public class JsonCompatibilityTests
             .Throws<System.Net.Http.HttpRequestException>();
     }
 
+    [Test]
+    public async System.Threading.Tasks.ValueTask Raw_retry_reports_last_status_after_exhaustion(CancellationToken cancellationToken)
+    {
+        using var handler = new JsonResponseHandler(HttpStatusCode.BadRequest, failFirst: true);
+        using var client = new System.Net.Http.HttpClient(handler);
+        using var request = new System.Net.Http.HttpRequestMessage(HttpMethod.Get, "https://example.test/retry");
+
+        try
+        {
+            using var response = await client.SendWithRetry(request, 1, baseDelay: System.TimeSpan.Zero, cancellationToken: cancellationToken);
+        }
+        catch (System.InvalidOperationException ex)
+        {
+            ex.Message.Should().Be("HTTP request failed with status code: BadRequest");
+            handler.Attempts.Should().Be(2);
+            return;
+        }
+
+        throw new System.Exception("Expected the final HTTP status to be reported.");
+    }
+
+    [Test]
+    public async System.Threading.Tasks.ValueTask Result_retry_recovers_after_transient_status(CancellationToken cancellationToken)
+    {
+        using var handler = new JsonResponseHandler(HttpStatusCode.OK, failFirst: true);
+        using var client = new System.Net.Http.HttpClient(handler);
+        using var request = new System.Net.Http.HttpRequestMessage(HttpMethod.Get, "https://example.test/retry");
+
+        var result = await client.SendToResultWithRetry<Payload>(request, 1, baseDelay: System.TimeSpan.Zero, cancellationToken: cancellationToken);
+        result.StatusCode.Should().Be(200);
+        handler.Attempts.Should().Be(2);
+    }
+
+    [Test]
+    public async System.Threading.Tasks.ValueTask Typed_retry_preserves_final_json_error_for_empty_content(CancellationToken cancellationToken)
+    {
+        using var handler = new JsonResponseHandler(HttpStatusCode.OK, "");
+        using var client = new System.Net.Http.HttpClient(handler);
+        using var request = new System.Net.Http.HttpRequestMessage(HttpMethod.Get, "https://example.test/retry");
+
+        await Assert.That(async () => await client.SendToTypeWithRetry(HttpTestJsonContext.Default.Payload, request, 1,
+            baseDelay: System.TimeSpan.Zero, cancellationToken: cancellationToken)).Throws<JsonException>();
+        handler.Attempts.Should().Be(2);
+    }
+
+    [Test]
+    public async System.Threading.Tasks.ValueTask Canceled_retry_does_not_send_another_attempt()
+    {
+        using var source = new CancellationTokenSource();
+        using var handler = new JsonResponseHandler(HttpStatusCode.ServiceUnavailable) { AfterSend = source.Cancel };
+        using var client = new System.Net.Http.HttpClient(handler);
+        using var request = new System.Net.Http.HttpRequestMessage(HttpMethod.Get, "https://example.test/retry");
+
+        await Assert.That(async () => await client.SendWithRetry(request, 2, cancellationToken: source.Token))
+            .Throws<System.OperationCanceledException>();
+        handler.Attempts.Should().Be(1);
+    }
+
     public sealed class Payload
     {
         public string? DisplayName { get; set; }
@@ -106,6 +168,9 @@ public class JsonCompatibilityTests
 
     private sealed class JsonResponseHandler(HttpStatusCode statusCode, string json = """{"displayName":"response"}""", bool failFirst = false) : HttpMessageHandler
     {
+        public string? RequestHeaders { get; private set; }
+        public string? BodyHeaders { get; private set; }
+        public System.Action? AfterSend { get; init; }
         public int Attempts { get; private set; }
         public string? RequestBody { get; private set; }
         public string? ContentType { get; private set; }
@@ -115,11 +180,17 @@ public class JsonCompatibilityTests
         {
             if (request.Content is not null)
             {
+                if (request.Headers.TryGetValues("X-Test", out var values))
+                    RequestHeaders = string.Join(",", values);
+                if (request.Content.Headers.TryGetValues("X-Body", out var bodyValues))
+                    BodyHeaders = string.Join(",", bodyValues);
+
                 RequestBody = await request.Content.ReadAsStringAsync(cancellationToken);
                 ContentType = request.Content.Headers.ContentType?.MediaType;
             }
 
             Attempts++;
+            AfterSend?.Invoke();
             return new System.Net.Http.HttpResponseMessage(failFirst && Attempts == 1 ? HttpStatusCode.ServiceUnavailable : statusCode)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json")

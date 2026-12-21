@@ -6,7 +6,6 @@ using Soenneker.Extensions.HttpResponseMessage;
 using Soenneker.Extensions.Object;
 using Soenneker.Extensions.Task;
 using Soenneker.Extensions.ValueTask;
-using Soenneker.Utils.Random;
 using System;
 using System.Net;
 using System.Net.Http;
@@ -106,29 +105,33 @@ public static partial class HttpClientExtension
         {
             for (var retryAttempt = 0;;)
             {
+                Exception? failure = null;
+
                 try
                 {
                     using System.Net.Http.HttpRequestMessage clonedRequest = await request.Clone(cancellationToken: cancellationToken).NoSync();
                     using System.Net.Http.HttpResponseMessage response = await client.SendAsync(clonedRequest, cancellationToken).NoSync();
 
-                    if (!response.IsSuccessStatusCode)
-                        throw new InvalidOperationException($"HTTP request failed with status code: {response.StatusCode}");
+                    if (response.IsSuccessStatusCode)
+                        return await response.ToResult<TResponse>(GetJsonTypeInfo<TResponse>(), logger, cancellationToken).NoSync();
 
-                    return await response.ToResult<TResponse>(GetJsonTypeInfo<TResponse>(), logger, cancellationToken).NoSync();
+                    // The warning includes the thrown exception and its stack trace.
+                    if (retryAttempt >= numberOfRetries || (log && logger is not null))
+                        throw new InvalidOperationException($"HTTP request failed with status code: {response.StatusCode}");
                 }
                 catch (Exception exception) when ((exception is HttpRequestException or InvalidOperationException) && retryAttempt < numberOfRetries)
                 {
-                    retryAttempt++;
-                    TimeSpan delay = initialDelay * Math.Pow(2, retryAttempt - 1) + TimeSpan.FromMilliseconds(RandomUtil.Next(0, 1000));
-
-                    if (log)
-                    {
-                        logger?.LogWarning(exception, "HTTP attempt {RetryAttempt}: retrying after {DelaySeconds} seconds due to error.", retryAttempt,
-                            delay.TotalSeconds);
-                    }
-
-                    await System.Threading.Tasks.Task.Delay(delay, cancellationToken).NoSync();
+                    failure = exception;
                 }
+
+                TimeSpan delay = GetRetryDelay(initialDelay, ++retryAttempt);
+                if (failure is not null && log && logger?.IsEnabled(LogLevel.Warning) == true)
+                {
+                    logger.LogWarning(failure, "HTTP attempt {RetryAttempt}: retrying after {DelaySeconds} seconds due to error.", retryAttempt,
+                        delay.TotalSeconds);
+                }
+
+                await System.Threading.Tasks.Task.Delay(delay, cancellationToken).NoSync();
             }
         }
         catch (OperationCanceledException oce) when (cancellationToken.IsCancellationRequested)

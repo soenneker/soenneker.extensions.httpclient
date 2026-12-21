@@ -11,7 +11,6 @@ using Soenneker.Extensions.HttpResponseMessage;
 using Soenneker.Extensions.Object;
 using Soenneker.Extensions.Task;
 using Soenneker.Extensions.ValueTask;
-using Soenneker.Utils.Random;
 
 namespace Soenneker.Extensions.HttpClient;
 
@@ -159,6 +158,9 @@ public static partial class HttpClientExtension
         byte[]? body = null;
         for (var retryAttempt = 0;;)
         {
+            Exception? failure = null;
+            System.Net.HttpStatusCode statusCode = default;
+
             try
             {
                 if (numberOfRetries > 0 && request.Content is not null)
@@ -170,42 +172,45 @@ public static partial class HttpClientExtension
 
                 using System.Net.Http.HttpResponseMessage response = await client.SendAsync(clonedRequest, cancellationToken).NoSync();
 
-                if (!response.IsSuccessStatusCode)
-                    throw new InvalidOperationException($"HTTP request failed with status code: {response.StatusCode}");
-
-                try
+                statusCode = response.StatusCode;
+                if (response.IsSuccessStatusCode)
                 {
-                    TResponse? result = await response.To<TResponse>(responseTypeInfo ?? legacyTypeInfo!(), logger, cancellationToken).NoSync();
+                    try
+                    {
+                        TResponse? result = await response.To<TResponse>(responseTypeInfo ?? legacyTypeInfo!(), logger, cancellationToken).NoSync();
 
-                    if (result != null)
-                        return result;
+                        if (result != null)
+                            return result;
 
-                    throw new JsonException($"Deserialization of type ({typeof(TResponse).Name}) resulted in null");
+                        if (logger is not null || retryAttempt >= numberOfRetries)
+                            throw new JsonException($"Deserialization of type ({typeof(TResponse).Name}) resulted in null");
+                    }
+                    catch (JsonException jsonEx)
+                    {
+                        logger?.LogError(jsonEx, "Deserialization exception for type ({type})", typeof(TResponse).Name);
+                        throw new JsonException($"Deserialization of type ({typeof(TResponse).Name}) failed");
+                    }
+                    catch (Exception ex)
+                    {
+                        logger?.LogError(ex, "General exception reading content");
+                        throw;
+                    }
                 }
-                catch (JsonException jsonEx)
+                else if (retryAttempt >= numberOfRetries)
                 {
-                    logger?.LogError(jsonEx, "Deserialization exception for type ({type})", typeof(TResponse).Name);
-                    throw new JsonException($"Deserialization of type ({typeof(TResponse).Name}) failed");
-                }
-                catch (Exception ex)
-                {
-                    logger?.LogError(ex, "General exception reading content");
-                    throw;
+                    throw new InvalidOperationException($"HTTP request failed with status code: {statusCode}");
                 }
             }
             catch (Exception exception) when ((exception is HttpRequestException or JsonException or InvalidOperationException) && retryAttempt < numberOfRetries)
             {
-                retryAttempt++;
-                TimeSpan delay = initialDelay * Math.Pow(2, retryAttempt - 1) + TimeSpan.FromMilliseconds(RandomUtil.Next(0, 1000));
-
-                if (log)
-                {
-                    logger?.LogWarning("HTTP Attempt {retryAttempt}: Retrying after {timespan} seconds due to error: {message}", retryAttempt,
-                        delay.TotalSeconds, exception.Message);
-                }
-
-                await System.Threading.Tasks.Task.Delay(delay, cancellationToken).NoSync();
+                failure = exception;
             }
+
+            TimeSpan delay = GetRetryDelay(initialDelay, ++retryAttempt);
+            if (log && logger?.IsEnabled(LogLevel.Warning) == true)
+                LogRetry(logger, retryAttempt, delay, failure, statusCode);
+
+            await System.Threading.Tasks.Task.Delay(delay, cancellationToken).NoSync();
         }
     }
 
@@ -220,11 +225,21 @@ public static partial class HttpClientExtension
 
         foreach (var option in original.Options)
             copy.Options.Set(new HttpRequestOptionsKey<object?>(option.Key), option.Value);
-        foreach (var header in original.Headers)
-            copy.Headers.TryAddWithoutValidation(header.Key, header.Value);
-        foreach (var header in original.Content!.Headers)
-            copy.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-
+        CopyRetryHeaders(original.Headers, copy.Headers);
+        CopyRetryHeaders(original.Content!.Headers, copy.Content.Headers);
         return copy;
+    }
+
+    private static void CopyRetryHeaders(System.Net.Http.Headers.HttpHeaders source, System.Net.Http.Headers.HttpHeaders destination)
+    {
+        foreach (var header in source.NonValidated)
+        {
+            foreach (string value in header.Value)
+            {
+                // Raw header enumeration can include invalid values skipped by the parsed view.
+                if (!value.AsSpan().ContainsAny('\r', '\n', '\0'))
+                    destination.TryAddWithoutValidation(header.Key, value);
+            }
+        }
     }
 }
